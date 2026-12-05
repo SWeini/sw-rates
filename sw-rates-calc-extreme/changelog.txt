@@ -4,6 +4,8 @@ Date: ????
   Changes:
     - Reverted behavior of selection with tool
     - Switchable selection mode for multi-selection of entities
+  Bugfixes:
+    - Fixed that modules/beacons didn't show for entities with fuel or specific temperatures for fluid ingredients
 ---------------------------------------------------------------------------------------------------
 Version: 0.5.1
 Date: 2026-11-21

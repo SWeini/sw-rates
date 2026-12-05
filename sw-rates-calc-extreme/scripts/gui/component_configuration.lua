@@ -25,7 +25,7 @@ local module_inventories = {
 ---@return ItemStackIndex?
 local function get_module_slots(entity, quality)
     local type = entity.type
-    local inventory = module_inventories[entity.type]
+    local inventory = module_inventories[type]
     if (not inventory) then
         return nil
     end
@@ -238,6 +238,10 @@ end
 local function define_module_effects(conf)
     ---@type GuiElemDef[]
     local result = {}
+
+    if (conf.type == "meta") then
+        conf = conf.children[1]
+    end
 
     local effects = conf.module_effects
     if (effects) then
