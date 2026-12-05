@@ -76,13 +76,30 @@
 ---@class (exact) Rates.Configuration.FromEntityOptions
 ---@field use_ghosts? boolean defaults to true (use ghosts and everything else that will be built eventually)
 ---@field analyzer_inputs? Rates.Analyzer.EntityInputs
+---@field beacon_context? Rates.BeaconContext
 
 ---@class (exact) Rates.Configuration.FromEntityOptions.Internal
 ---@field use_ghosts boolean
 ---@field analyzer_inputs? Rates.Analyzer.EntityInputs
+---@field beacon_context? Rates.BeaconContext
 ---@field type string type of the entity
 ---@field entity LuaEntityPrototype prototype of the entity
 ---@field quality LuaQualityPrototype quality of the entity
+
+---@class (exact) Rates.BeaconContext.SingleBeacon
+---@field entity LuaEntity
+---@field supply_area BoundingBox
+---@field beacon LuaEntityPrototype
+---@field quality LuaQualityPrototype
+---@field per_beacon_modules? Rates.Configuration.Module[]
+
+---@class Rates.BeaconContext.ChunkId : number
+
+---@class (exact) Rates.BeaconContext
+---@field scan_for_more_beacons boolean
+---@field beacons table<integer, Rates.BeaconContext.SingleBeacon>
+---@field searched_chunks table<Rates.BeaconContext.ChunkId, true>
+---@field beacons_in_chunk table<Rates.BeaconContext.ChunkId, integer[]>
 
 ---@class (exact) Rates.Configuration.ProductionOptions
 ---@field load? number defaults to 1 (full load)
@@ -127,6 +144,7 @@
 local registry = require("configuration-registry")
 local util = require("configuration-util")
 local energy_source = require("energy-source")
+local math2d = require("math2d")
 
 ---@param type string
 ---@return string
@@ -705,8 +723,11 @@ local function modify_from_entity(entity, conf, options)
                 entry.logic.modify_from_entity(entity, conf, options)
         else
             local interface = interface_name(entry.type)
+            local beacon_context = options.beacon_context
+            options.beacon_context = nil
             result = remote.interfaces[interface].modify_from_entity and
                 remote.call(interface, "modify_from_entity", entity, conf, options) --[[@as Rates.Configuration?]]
+            options.beacon_context = beacon_context
         end
 
         if (result) then
@@ -732,6 +753,7 @@ local function get_from_entity(entity, options)
     local options = {
         use_ghosts = use_ghosts,
         analyzer_inputs = options.analyzer_inputs,
+        beacon_context = options.beacon_context,
         type = data.entity.type,
         entity = data.entity,
         quality = data.quality,
@@ -743,8 +765,11 @@ local function get_from_entity(entity, options)
             result = entry.logic.get_from_entity and entry.logic.get_from_entity(entity, options)
         else
             local interface = interface_name(entry.type)
+            local beacon_context = options.beacon_context
+            options.beacon_context = nil
             result = remote.interfaces[interface].get_from_entity and
                 remote.call(interface, "get_from_entity", entity, options) --[[@as Rates.Configuration?]]
+            options.beacon_context = beacon_context
         end
 
         if (result) then
@@ -838,6 +863,17 @@ local function analyze_flow(entity, inputs)
     return result
 end
 
+---@return Rates.BeaconContext
+local function create_beacon_context()
+    ---@type Rates.BeaconContext
+    return {
+        scan_for_more_beacons = true,
+        beacons = {},
+        searched_chunks = {},
+        beacons_in_chunk = {},
+    }
+end
+
 return {
     register = register,
     get_id = get_id,
@@ -853,4 +889,5 @@ return {
     get_basic_configurations = get_basic_configurations,
     get_from_entity = get_from_entity,
     analyze_flow = analyze_flow,
+    create_beacon_context = create_beacon_context,
 }

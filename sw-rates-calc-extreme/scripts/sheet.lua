@@ -219,6 +219,8 @@ local function build_selected_configurations(sheet)
 
     local remove_fuel = not sheet.selection.use_fuel
 
+    local beacon_context = api.configuration.create_beacon_context()
+
     for _, selected_entity in ipairs(entities) do
         local entity = selected_entity.entity
         local location_index = get_location_index(sheet, entity.surface)
@@ -228,6 +230,7 @@ local function build_selected_configurations(sheet)
             {
                 use_ghosts = sheet.selection.use_ghosts,
                 analyzer_inputs = inputs,
+                beacon_context = beacon_context,
             })
         if (conf) then
             local force = entity.force --[[@as LuaForce]]

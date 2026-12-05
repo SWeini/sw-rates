@@ -955,12 +955,18 @@ local function get_max_beacon_range_for_entity(prototype)
         return result
     end
 
+    local receiver = prototype.effect_receiver
+    if (receiver and not receiver.uses_beacon_effects) then
+        beacon_range_cache[name] = -1
+        return -1
+    end
+
     ---@type { beacon: LuaEntityPrototype, range: number }[]
     local beacons = {}
     for _, beacon in pairs(prototypes.get_entity_filtered { { filter = "type", type = "beacon" } }) do
         local max_range = 0
         for _, quality in pairs(prototypes.quality) do
-            local range = beacon.get_supply_area_distance(quality)
+            local range = beacon.get_supply_area_distance(quality) ---@cast range -nil
             if (range > max_range) then
                 max_range = range
             end
@@ -972,7 +978,7 @@ local function get_max_beacon_range_for_entity(prototype)
         return a.range > b.range
     end)
 
-    result = 0
+    result = -1
     for _, beacon in ipairs(beacons) do
         if (is_beacon_compatible(prototype, beacon.beacon)) then
             result = beacon.range
@@ -984,48 +990,103 @@ local function get_max_beacon_range_for_entity(prototype)
     return result
 end
 
+local beacon_chunk_size = 32
+local beacon_max_range = prototypes.max_beacon_supply_area_distance
+
+---@param surface integer
+---@param x integer
+---@param y integer
+---@return Rates.BeaconContext.ChunkId
+local function create_chunk_id(surface, x, y)
+    -- max map size is 1000000 in each direction, divided by chunk size x/y fall into range [-31250, 31250]
+    -- max surface index is 4294967295
+    -- 64-bit double mantissa is not enough to fully encode everything, but I highly doubt surface index ever reaching that high
+    return surface * 4294967296 + x * 65536 + y
+end
+
 ---@param entity LuaEntity
 ---@param use_ghosts boolean
+---@param beacon_context Rates.BeaconContext?
 ---@return Rates.Configuration.Beacon[]
-function util.collect_beacons(entity, use_ghosts)
+function util.collect_beacons(entity, use_ghosts, beacon_context)
     local prototype = util.get_useful_entity_data(entity, use_ghosts).entity
-    local receiver = prototype.effect_receiver
-    if (receiver and not receiver.uses_beacon_effects) then
+    local max_distance = get_max_beacon_range_for_entity(prototype)
+    if (max_distance < 0) then
         return {}
     end
     local bbox = entity.bounding_box
-    local max_distance = get_max_beacon_range_for_entity(prototype) + 1
-    local diagonal = { x = max_distance, y = max_distance }
-    local search_box = {
-        left_top = math2d.position.subtract(bbox.left_top, diagonal),
-        right_bottom = math2d.position.add(bbox.right_bottom, diagonal)
-    }
 
-    local candidates = {} ---@type LuaEntity[]
-    for _, entity in ipairs(entity.surface.find_entities_filtered { type = "beacon", area = search_box }) do
-        candidates[#candidates + 1] = entity
-    end
-    if (use_ghosts) then
-        for _, ghost in ipairs(entity.surface.find_entities_filtered { type = "entity-ghost", ghost_type = "beacon", area = search_box }) do
-            candidates[#candidates + 1] = ghost
-        end
-    end
+    ---@type Rates.BeaconContext.SingleBeacon[]
+    local beacons_in_range = {}
 
-    local useful_beacons = {} ---@type { entity: LuaEntity, prototype: LuaEntityPrototype, quality: LuaQualityPrototype }[]
-    for _, entity in pairs(candidates) do
-        local data = util.get_useful_entity_data(entity, use_ghosts)
-        if (data) then
-            useful_beacons[#useful_beacons + 1] = {
-                entity = entity,
-                prototype = data.entity,
-                quality = data.quality
+    if (beacon_context) then
+        local beacons_roughly_in_range = {} ---@type table<integer, Rates.BeaconContext.SingleBeacon>
+        local surface = entity.surface
+        local surface_index = surface.index
+        if (beacon_context.scan_for_more_beacons) then
+            local diagonal = { x = max_distance, y = max_distance }
+            local search_box = {
+                left_top = math2d.position.subtract(bbox.left_top, diagonal),
+                right_bottom = math2d.position.add(bbox.right_bottom, diagonal)
             }
+            util.scan_beacons_in_area(beacon_context, use_ghosts, surface, search_box)
+        end
+        local x0 = math.floor(bbox.left_top.x / beacon_chunk_size)
+        local x1 = math.floor(bbox.right_bottom.x / beacon_chunk_size)
+        local y0 = math.floor(bbox.left_top.y / beacon_chunk_size)
+        local y1 = math.floor(bbox.right_bottom.y / beacon_chunk_size)
+        for x = x0, x1 do
+            for y = y0, y1 do
+                local chunk_id = create_chunk_id(surface_index, x, y)
+                local beacons = beacon_context.beacons_in_chunk[chunk_id]
+                if (beacons) then
+                    for _, unit_number in ipairs(beacons) do
+                        beacons_roughly_in_range[unit_number] = beacon_context.beacons[unit_number]
+                    end
+                end
+            end
+        end
+
+        for _, beacon in pairs(beacons_roughly_in_range) do
+            if (util.bbox_collide(bbox, beacon.supply_area)) then
+                beacons_in_range[#beacons_in_range + 1] = beacon
+            end
+        end
+    else
+        local diagonal = { x = max_distance, y = max_distance }
+        local search_box = {
+            left_top = math2d.position.subtract(bbox.left_top, diagonal),
+            right_bottom = math2d.position.add(bbox.right_bottom, diagonal)
+        }
+
+        local candidates = {} ---@type LuaEntity[]
+        for _, entity in ipairs(entity.surface.find_entities_filtered { type = "beacon", area = search_box }) do
+            candidates[#candidates + 1] = entity
+        end
+        if (use_ghosts) then
+            for _, ghost in ipairs(entity.surface.find_entities_filtered { type = "entity-ghost", ghost_type = "beacon", area = search_box }) do
+                candidates[#candidates + 1] = ghost
+            end
+        end
+
+        for _, beacon in pairs(candidates) do
+            local data = util.get_useful_entity_data(beacon, use_ghosts)
+            if (data) then
+                if (is_beacon_in_range(entity, beacon, data.entity, data.quality)) then
+                    beacons_in_range[#beacons_in_range + 1] = {
+                        entity = beacon,
+                        beacon = data.entity,
+                        quality = data.quality,
+                        supply_area = nil,
+                    }
+                end
+            end
         end
     end
 
     local result = {} ---@type Rates.Configuration.Beacon[]
-    for _, beacon in ipairs(useful_beacons) do
-        if (is_beacon_in_range(entity, beacon.entity, beacon.prototype, beacon.quality)) then
+    for _, beacon in ipairs(beacons_in_range) do
+        if (not beacon.per_beacon_modules) then
             local beacon_modules = {} ---@type table<string, Rates.Configuration.Module>
             local module_slots = util.collect_modules(beacon.entity, use_ghosts)
             for _, module in pairs(module_slots) do
@@ -1038,28 +1099,213 @@ function util.collect_beacons(entity, use_ghosts)
             end
 
             util.sort_modules(modules)
-
-            ---@type Rates.Configuration.Beacon
-            local beacon_data = {
-                beacon = beacon.prototype,
-                quality = beacon.quality,
-                count = 1,
-                per_beacon_modules = modules
-            }
-            result[#result + 1] = beacon_data
+            beacon.per_beacon_modules = modules
         end
+
+        ---@type Rates.Configuration.Beacon
+        local beacon_data = {
+            beacon = beacon.beacon,
+            quality = beacon.quality,
+            count = 1,
+            per_beacon_modules = beacon.per_beacon_modules
+        }
+        result[#result + 1] = beacon_data
     end
 
     return util.cleanup_beacons(result)
 end
 
+---@param context Rates.BeaconContext
+---@param use_ghosts boolean
+---@param surface LuaSurface
+---@param search_box BoundingBox?
+local function scan_beacons_in_chunk(context, use_ghosts, surface, search_box)
+    local candidates = {} ---@type LuaEntity[]
+    for _, entity in ipairs(surface.find_entities_filtered { type = "beacon", area = search_box }) do
+        candidates[#candidates + 1] = entity
+    end
+    if (use_ghosts) then
+        for _, ghost in ipairs(surface.find_entities_filtered { type = "entity-ghost", ghost_type = "beacon", area = search_box }) do
+            candidates[#candidates + 1] = ghost
+        end
+    end
+
+    local surface_index = surface.index
+
+    for _, entity in pairs(candidates) do
+        local data = util.get_useful_entity_data(entity, use_ghosts)
+        if (data) then
+            local unit_number = entity.unit_number ---@cast unit_number -nil
+
+            if (not context.beacons[unit_number]) then
+                local bbox = entity.bounding_box
+                local supply_distance = data.entity.get_supply_area_distance(data.quality) ---@cast supply_distance -nil
+                local diagonal = { x = supply_distance, y = supply_distance }
+                local supply_area = {
+                    left_top = math2d.position.subtract(bbox.left_top, diagonal),
+                    right_bottom = math2d.position.add(bbox.right_bottom, diagonal)
+                }
+
+                ---@type Rates.BeaconContext.SingleBeacon
+                local beacon_data = {
+                    entity = entity,
+                    beacon = data.entity,
+                    quality = data.quality,
+                    supply_area = supply_area,
+                }
+                context.beacons[unit_number] = beacon_data
+
+                local x0 = math.floor(supply_area.left_top.x / beacon_chunk_size)
+                local x1 = math.floor(supply_area.right_bottom.x / beacon_chunk_size)
+                local y0 = math.floor(supply_area.left_top.y / beacon_chunk_size)
+                local y1 = math.floor(supply_area.right_bottom.y / beacon_chunk_size)
+                for x = x0, x1 do
+                    for y = y0, y1 do
+                        local chunk_id = create_chunk_id(surface_index, x, y)
+                        local beacons_in_chunk = context.beacons_in_chunk[chunk_id]
+                        if (not beacons_in_chunk) then
+                            beacons_in_chunk = {}
+                            context.beacons_in_chunk[chunk_id] = beacons_in_chunk
+                        end
+
+                        beacons_in_chunk[#beacons_in_chunk + 1] = unit_number
+                    end
+                end
+            end
+        end
+    end
+end
+
+---@param context Rates.BeaconContext
+---@param use_ghosts boolean
+---@param surface LuaSurface
+---@param search_box BoundingBox.0
+function util.scan_beacons_in_area(context, use_ghosts, surface, search_box)
+    local surface_index = surface.index
+    local searched_chunks = context.searched_chunks
+
+    local xy0 = search_box.left_top
+    local xy1 = search_box.right_bottom
+    local x0 = math.floor(xy0.x / beacon_chunk_size)
+    local x1 = math.floor(xy1.x / beacon_chunk_size)
+    local y0 = math.floor(xy0.y / beacon_chunk_size)
+    local y1 = math.floor(xy1.y / beacon_chunk_size)
+
+    local not_scanned = 0
+    local already_scanned = 0
+    ---@type { id: Rates.BeaconContext.ChunkId, x: integer, y: integer }[]
+    local chunks_to_scan = {}
+
+    for x = x0, x1 do
+        for y = y0, y1 do
+            local chunk_id = create_chunk_id(surface_index, x, y)
+            if (searched_chunks[chunk_id]) then
+                already_scanned = already_scanned + 1
+            else
+                not_scanned = not_scanned + 1
+                chunks_to_scan[not_scanned] = { id = chunk_id, x = x, y = y }
+            end
+        end
+    end
+
+    if (not_scanned > already_scanned) then
+        scan_beacons_in_chunk(context, use_ghosts, surface, {
+            left_top = { x = x0 * beacon_chunk_size, y = y0 * beacon_chunk_size },
+            right_bottom = { x = (x1 + 1) * beacon_chunk_size, y = (y1 + 1) * beacon_chunk_size }
+        })
+        for _, chunk in ipairs(chunks_to_scan) do
+            searched_chunks[chunk.id] = true
+        end
+    else
+        for _, chunk in ipairs(chunks_to_scan) do
+            local x = chunk.x
+            local y = chunk.y
+            scan_beacons_in_chunk(context, use_ghosts, surface, {
+                left_top = { x = x * beacon_chunk_size, y = y * beacon_chunk_size },
+                right_bottom = { x = (x + 1) * beacon_chunk_size, y = (y + 1) * beacon_chunk_size }
+            })
+            searched_chunks[chunk.id] = true
+        end
+    end
+end
+
+---@param context Rates.BeaconContext
+---@param use_ghosts boolean
+---@param surface LuaSurface
+function util.scan_beacons_full_surface(context, use_ghosts, surface)
+    local full_surface_id = surface.index .. "/*"
+    local searched_chunks = context.searched_chunks
+    if (not searched_chunks[full_surface_id]) then
+        scan_beacons_in_chunk(context, use_ghosts, surface, nil)
+        searched_chunks[full_surface_id] = true
+    end
+end
+
+---@param context Rates.BeaconContext
+---@param use_ghosts boolean
+---@param entities LuaEntity[]
+function util.scan_beacons_for_entities(context, use_ghosts, entities)
+    ---@type table<integer, LuaEntity[]>
+    local entities_by_surface = {}
+
+    for _, entity in ipairs(entities) do
+        local surface = entity.surface
+        local surface_index = surface.index
+        local entry = entities_by_surface[surface_index]
+        if (not entry) then
+            entry = {}
+            entities_by_surface[surface_index] = entry
+        end
+        entry[#entry + 1] = entity
+    end
+
+    for surface_index, entities in pairs(entities_by_surface) do
+        local x0 = math.huge
+        local x1 = -math.huge
+        local y0 = math.huge
+        local y1 = -math.huge
+
+        for _, entity in ipairs(entities) do
+            local bbox = entity.bounding_box
+            local xy0 = bbox.left_top
+            local tmp = xy0.x
+            if (tmp < x0) then
+                x0 = tmp
+            end
+
+            tmp = xy0.y
+            if (tmp < y0) then
+                y0 = tmp
+            end
+
+            local xy1 = bbox.right_bottom
+            tmp = xy1.x
+            if (tmp > x1) then
+                x1 = tmp
+            end
+
+            tmp = xy1.y
+            if (tmp > y1) then
+                y1 = tmp
+            end
+        end
+
+        local surface = game.get_surface(surface_index) ---@cast surface -nil
+        util.scan_beacons_in_area(context, use_ghosts, surface, {
+            left_top = { x = x0 - beacon_max_range, y = y0 - beacon_max_range },
+            right_bottom = { x = x1 + beacon_max_range, y = y1 + beacon_max_range }
+        })
+    end
+end
+
 ---@param entity LuaEntity
 ---@param use_ghosts boolean
+---@param beacon_context Rates.BeaconContext?
 ---@return Rates.Configuration.ModuleEffects
-function util.get_useful_module_effects(entity, use_ghosts)
+function util.get_useful_module_effects(entity, use_ghosts, beacon_context)
     local module_slots = util.collect_modules(entity, use_ghosts)
     local modules = util.sum_modules(module_slots)
-    local beacons = util.collect_beacons(entity, use_ghosts)
+    local beacons = util.collect_beacons(entity, use_ghosts, beacon_context)
     ---@type Rates.Configuration.ModuleEffects
     return { modules = modules, beacons = beacons, local_effect = entity.local_effect }
 end

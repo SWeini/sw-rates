@@ -528,7 +528,7 @@ logic.get_from_entity = function(entity, options)
             for _, r in ipairs(possible_recipes) do
                 local recipe = r.recipe
 
-                local module_effects = configuration.get_useful_module_effects(entity, options.use_ghosts)
+                local module_effects = configuration.get_useful_module_effects(entity, options.use_ghosts, options.beacon_context)
                 configuration.filter_module_effects_receiver(module_effects, options.entity.effect_receiver)
                 configuration.filter_module_effects_allowed(module_effects, options.entity.allowed_effects)
                 configuration.filter_module_effects_category(module_effects, options.entity.allowed_module_categories)
@@ -608,7 +608,7 @@ logic.get_from_entity = function(entity, options)
             end
         end
 
-        local module_effects = configuration.get_useful_module_effects(entity, options.use_ghosts)
+        local module_effects = configuration.get_useful_module_effects(entity, options.use_ghosts, options.beacon_context)
         configuration.filter_module_effects_receiver(module_effects, options.entity.effect_receiver)
         configuration.filter_module_effects_allowed(module_effects, options.entity.allowed_effects)
         configuration.filter_module_effects_category(module_effects, options.entity.allowed_module_categories)
