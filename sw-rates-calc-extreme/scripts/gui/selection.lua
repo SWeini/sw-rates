@@ -7,24 +7,18 @@ local library = require("scripts.library")
 
 ---@alias Rates.Gui.SelectionEvent
 --- | defines.events.on_player_selected_area
---- | defines.events.on_player_reverse_selected_area
 --- | defines.events.on_player_alt_selected_area
 --- | defines.events.on_player_alt_reverse_selected_area
---- | defines.events.on_player_super_forced_selected_area
 
 ---@alias Rates.Gui.SelectionEventData
 --- | EventData.on_player_selected_area
---- | EventData.on_player_reverse_selected_area
 --- | EventData.on_player_alt_selected_area
 --- | EventData.on_player_alt_reverse_selected_area
---- | EventData.on_player_super_forced_selected_area
 
 ---@alias Rates.Gui.SelectionModeAction fun(entity: LuaEntity, unit_number: integer, entities: table<integer, Rates.Data.Sheet.SelectedEntity>): boolean
 
----@type table<Rates.Gui.SelectionEvent, Rates.Gui.SelectionModeAction>
-local selection_modes = {}
-
-selection_modes[defines.events.on_player_selected_area] = function(entity, unit_number, entities)
+---@type Rates.Gui.SelectionModeAction
+local function selection_add(entity, unit_number, entities)
     local entry = entities[unit_number]
     if (not entry) then
         entities[unit_number] = { entity = entity, count = 1 }
@@ -34,7 +28,8 @@ selection_modes[defines.events.on_player_selected_area] = function(entity, unit_
     return false
 end
 
-selection_modes[defines.events.on_player_reverse_selected_area] = function(entity, unit_number, entities)
+---@type Rates.Gui.SelectionModeAction
+local function selection_remove(entity, unit_number, entities)
     if (entities[unit_number]) then
         entities[unit_number] = nil
         return true
@@ -43,7 +38,8 @@ selection_modes[defines.events.on_player_reverse_selected_area] = function(entit
     return false
 end
 
-selection_modes[defines.events.on_player_alt_selected_area] = function(entity, unit_number, entities)
+---@type Rates.Gui.SelectionModeAction
+local function selection_increment(entity, unit_number, entities)
     local entry = entities[unit_number]
     if (entry) then
         entry.count = entry.count + 1
@@ -54,7 +50,8 @@ selection_modes[defines.events.on_player_alt_selected_area] = function(entity, u
     return true
 end
 
-selection_modes[defines.events.on_player_alt_reverse_selected_area] = function(entity, unit_number, entities)
+---@type Rates.Gui.SelectionModeAction
+local function selection_decrement(entity, unit_number, entities)
     local entry = entities[unit_number]
     if (entry) then
         if (entry.count > 1) then
@@ -69,19 +66,15 @@ selection_modes[defines.events.on_player_alt_reverse_selected_area] = function(e
     return false
 end
 
-selection_modes[defines.events.on_player_super_forced_selected_area] =
-    selection_modes[defines.events.on_player_selected_area]
-
 ---@param event Rates.Gui.SelectionEventData
+---@param selection_func Rates.Gui.SelectionModeAction
 ---@param sheet Rates.Data.Sheet
 ---@return integer
-local function apply_selection_to_sheet(event, sheet)
-    local name = event.name
-    local mode = selection_modes[name]
+local function apply_selection_to_sheet(event, selection_func, sheet)
     local changed = 0
     local selected_entities = sheet.selection.entities
     for _, entity in ipairs(event.entities) do
-        if (mode(entity, entity.unit_number, selected_entities)) then
+        if (selection_func(entity, entity.unit_number, selected_entities)) then
             changed = changed + 1
         end
     end
@@ -104,12 +97,28 @@ local function on_player_selected_area(event)
     }
 
     local store = presenter.get_storage_player(player)
-    local sheet ---@type Rates.Data.Sheet?
-    if (store.tool_sheet == 0 and store.last_sheet ~= 0 and event.name == defines.events.on_player_alt_selected_area) then
-        store.tool_sheet = store.last_sheet
-        event.name = defines.events.on_player_selected_area
+    ---@type Rates.Gui.SelectionModeAction
+    local selection_func
+    if (event.name == defines.events.on_player_selected_area) then
+        selection_func = selection_add
+    elseif (event.name == defines.events.on_player_alt_selected_area) then
+        selection_func = store.tool_modifies_selection_count and selection_increment or selection_add
+    elseif (event.name == defines.events.on_player_alt_reverse_selected_area) then
+        selection_func = store.tool_modifies_selection_count and selection_decrement or selection_remove
+    else
+        error("invalid selection mode: " .. event.name)
     end
-    if (store.tool_sheet ~= 0 and event.name ~= defines.events.on_player_super_forced_selected_area) then
+    local sheet ---@type Rates.Data.Sheet?
+    if (store.tool_sheet == 0 and store.last_sheet ~= 0) then
+        if (event.name == defines.events.on_player_alt_selected_area) then
+            store.tool_sheet = store.last_sheet
+            selection_func = selection_add
+        elseif (event.name == defines.events.on_player_alt_reverse_selected_area) then
+            store.tool_sheet = store.last_sheet
+            selection_func = selection_remove
+        end
+    end
+    if (store.tool_sheet ~= 0 and event.name ~= defines.events.on_player_selected_area) then
         sheet = library.try_get_sheet(store.tool_sheet)
     end
     if (not sheet) then
@@ -120,7 +129,7 @@ local function on_player_selected_area(event)
     local window = presenter.find_main_window(player)
     if (window) then
         if (sheet.metadata.id == 0) then
-            local num_changed = apply_selection_to_sheet(event, sheet)
+            local num_changed = apply_selection_to_sheet(event, selection_func, sheet)
             if (num_changed == 0) then
                 return
             end
@@ -141,12 +150,12 @@ local function on_player_selected_area(event)
         else
             glib.set_tag(window, "sheet_id", sheet.metadata.id)
             presenter.run_undo_action(window, function(context)
-                local num_changed = apply_selection_to_sheet(event, context.sheet)
+                local num_changed = apply_selection_to_sheet(event, selection_func, context.sheet)
                 if (num_changed == 0) then
                     context.skip = true
                     return
                 end
-                if (event.name == defines.events.on_player_selected_area or event.name == defines.events.on_player_alt_selected_area) then
+                if (event.name == defines.events.on_player_alt_selected_area) then
                     context.description = "add " .. num_changed .. " entities to selection"
                 else
                     context.description = "remove " .. num_changed .. " entities from selection"
@@ -155,7 +164,7 @@ local function on_player_selected_area(event)
             end)
         end
     else
-        local num_changed = apply_selection_to_sheet(event, sheet)
+        local num_changed = apply_selection_to_sheet(event, selection_func, sheet)
         if (num_changed > 0) then
             if (sheet.metadata.id == 0) then
                 changed.library = true
@@ -262,10 +271,8 @@ end
 event_handler.add_lib {
     events = {
         [defines.events.on_player_selected_area] = error_handling.safe_event_handler(on_player_selected_area),
-        [defines.events.on_player_reverse_selected_area] = error_handling.safe_event_handler(on_player_selected_area),
         [defines.events.on_player_alt_selected_area] = error_handling.safe_event_handler(on_player_selected_area),
         [defines.events.on_player_alt_reverse_selected_area] = error_handling.safe_event_handler(on_player_selected_area),
-        [defines.events.on_player_super_forced_selected_area] = error_handling.safe_event_handler(on_player_selected_area),
         [defines.events.on_lua_shortcut] = error_handling.safe_event_handler(on_lua_shortcut),
         ["sw-rates-calc-extreme-custom-input"] = error_handling.safe_event_handler(on_custom_input),
     },

@@ -3,6 +3,7 @@
 ---@field settings Rates.Gui.SettingsPerPlayer
 ---@field last_sheet Rates.Data.SheetId
 ---@field tool_sheet Rates.Data.SheetId
+---@field tool_modifies_selection_count boolean
 
 ---@class (exact) Rates.Gui.DataPerWindow
 ---@field element_data table<uint32, Rates.Gui.Component>

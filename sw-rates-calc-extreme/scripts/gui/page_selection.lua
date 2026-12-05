@@ -39,6 +39,55 @@ page.left_panel.define_content = function(data, page, state)
     ---@type GuiElemDef[]
     local children = {}
 
+    local use_multi_select = data.player_data.tool_modifies_selection_count and true or false
+    children[#children + 1] = {
+        args = {
+            type = "label",
+            caption = { "gui.sw-rates-calc-extreme-selection-mode" },
+            style = "caption_label",
+        }
+    }
+
+    children[#children + 1] = {
+        args = {
+            type = "drop-down",
+            items = {
+                { "gui.sw-rates-calc-extreme-selection-mode-normal" },
+                { "gui.sw-rates-calc-extreme-selection-mode-multiselect" },
+            },
+            selected_index = use_multi_select and 2 or 1
+        },
+        _selection_state_changed = handlers.on_change_mode,
+    }
+
+    children[#children + 1] = {
+        args = {
+            type = "label",
+            caption = { "", { "action-sw-rates-calc-extreme.select" }, ": ", { "gui.sw-rates-calc-extreme-selection-action-new" } },
+        }
+    }
+
+    children[#children + 1] = {
+        args = {
+            type = "label",
+            caption = { "", { "action-sw-rates-calc-extreme.select-alt" }, ": ", use_multi_select and { "gui.sw-rates-calc-extreme-selection-action-increment" } or { "gui.sw-rates-calc-extreme-selection-action-add" } },
+        }
+    }
+
+    children[#children + 1] = {
+        args = {
+            type = "label",
+            caption = { "", { "action-sw-rates-calc-extreme.select-alt-reverse" }, ": ", use_multi_select and { "gui.sw-rates-calc-extreme-selection-action-decrement" } or { "gui.sw-rates-calc-extreme-selection-action-remove" } },
+        }
+    }
+
+    children[#children + 1] = {
+        args = {
+            type = "line",
+            -- direction = "horizontal",
+        }
+    }
+
     children[#children + 1] = {
         args = {
             type = "checkbox",
@@ -197,6 +246,15 @@ page.right_panel.define_content = function(data, page)
     end
 
     return children
+end
+
+---@param event EventData.on_gui_selection_state_changed
+function handlers.on_change_mode(event)
+    local element = event.element
+    local window = gui_util.find_top(element)
+    local data = presenter.get_window_data(window)
+    data.player_data.tool_modifies_selection_count = element.selected_index == 2
+    presenter.update_window(window, {})
 end
 
 ---@param event EventData.on_gui_checked_state_changed

@@ -487,10 +487,11 @@ page.right_panel.define_toolbar = function(data, page)
             args = {
                 type = "sprite-button",
                 sprite = "utility/side_menu_blueprint_library_icon",
-                mouse_button_filter = { "left" },
-                style = "tool_button_blue",
+                mouse_button_filter = { "left", "right" },
+                style = data.player_data.tool_modifies_selection_count and "tool_button_green" or "tool_button_blue",
                 tooltip = presenter.create_action_tooltip(nil, {
                     left = { "gui.sw-rates-calc-extreme-selection-tooltip" },
+                    right = { "gui.sw-rates-calc-extreme-selection-switch-mode-tooltip" },
                 })
             },
             style_mods = {
@@ -873,7 +874,18 @@ end
 function handlers.on_click_selection(event)
     local element = event.element
     local window = gui_util.find_top(element)
-    presenter.open_page(window, { type = "selection" })
+    if (event.button == defines.mouse_button_type.left) then
+        if (not event.shift and not event.alt and not event.control) then
+            presenter.open_page(window, { type = "selection" })
+        end
+    elseif (event.button == defines.mouse_button_type.right) then
+        if (not event.shift and not event.alt and not event.control) then
+            local data = presenter.get_window_data(window)
+            data.player_data.tool_modifies_selection_count = not data.player_data.tool_modifies_selection_count
+            element.style = data.player_data.tool_modifies_selection_count and "tool_button_green" or "tool_button_blue"
+            element.style.padding = -4
+        end
+    end
 end
 
 glib.register_handlers(handlers, error_handling.safe_event_handler_glib, "rates")

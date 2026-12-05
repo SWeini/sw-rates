@@ -34,31 +34,19 @@ local tool = {
     type = "selection-tool",
     name = "sw-rates-calc-extreme-tool",
     select = {
-        border_color = { g = 1 },
+        border_color = { b = 1 },
         cursor_box_type = "entity",
         mode = { "buildable-type", "friend", "entity-ghost" },
         entity_type_filters = type_filters
     },
     alt_select = {
-        border_color = { r = 0.75, g = 1 },
-        cursor_box_type = "entity",
-        mode = { "buildable-type", "friend", "entity-ghost" },
-        entity_type_filters = type_filters
-    },
-    reverse_select = {
-        border_color = { r = 1 },
+        border_color = { g = 1 },
         cursor_box_type = "entity",
         mode = { "buildable-type", "friend", "entity-ghost" },
         entity_type_filters = type_filters
     },
     alt_reverse_select = {
-        border_color = { r = 1, g = 0.75 },
-        cursor_box_type = "entity",
-        mode = { "buildable-type", "friend", "entity-ghost" },
-        entity_type_filters = type_filters
-    },
-    super_forced_select = {
-        border_color = { r = 0.5, b = 0.5 },
+        border_color = { r = 1 },
         cursor_box_type = "entity",
         mode = { "buildable-type", "friend", "entity-ghost" },
         entity_type_filters = type_filters

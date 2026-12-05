@@ -1,4 +1,10 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.5.2
+Date: ????
+  Changes:
+    - Reverted behavior of selection with tool
+    - Switchable selection mode for multi-selection of entities
+---------------------------------------------------------------------------------------------------
 Version: 0.5.1
 Date: 2026-11-21
   Bugfixes:
